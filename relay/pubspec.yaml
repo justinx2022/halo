@@ -1,0 +1,5 @@
+name: halo_relay
+description: HALO relay server
+publish_to: none
+environment:
+  sdk: ^3.5.0

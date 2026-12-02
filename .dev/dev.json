@@ -1,0 +1,1 @@
+{ "flutter": "C:\\Users\\odhia\\flutter", "run": "flutter run -d windows", "build": "flutter build windows --release && flutter build apk --release" }
