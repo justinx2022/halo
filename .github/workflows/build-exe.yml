@@ -1,0 +1,27 @@
+name: exe
+
+on:
+  push:
+    branches: [main]
+    paths: ['lib/**', 'windows/**', 'installer/**', 'pubspec.*', '.github/workflows/build-exe.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with: { channel: stable, cache: true }
+      - run: flutter pub get
+      - run: flutter build windows --release
+      - run: choco install innosetup -y --no-progress
+      - run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\halo.iss'
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: exe-${{ github.run_number }}
+          name: HALO Windows ${{ github.run_number }}
+          files: dist/HALO-Setup.exe
