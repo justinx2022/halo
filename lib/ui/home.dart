@@ -212,6 +212,23 @@ class _HomeState extends State<Home> {
                 final t = await promptText(context, 'Lost mode: lock, ring and show', 'Message on screen', initial: 'This device is lost. Call the owner.');
                 if (t != null) hub.send(p, {'t': 'lost', 'text': t});
               }),
+              if (p.best == null && p.mac != null) _btn('Wake up', C.green, () => hub.wake(p)),
+              if (p.status['vol'] != null)
+                SizedBox(
+                  width: 220,
+                  child: Row(children: [
+                    const Icon(Icons.volume_up, size: 16, color: C.dim),
+                    Expanded(
+                      child: StatefulBuilder(builder: (_, set) {
+                        var v = (p.status['vol'] as num).toDouble();
+                        return Slider(value: v.clamp(0, 100), max: 100, onChanged: (x) => set(() {
+                                  v = x;
+                                  p.status['vol'] = x.round();
+                                }), onChangeEnd: (x) => hub.send(p, {'t': 'vol', 'v': x.round()}));
+                      }),
+                    ),
+                  ]),
+                ),
               _btn('Unpair', C.red, () {
                 hub.unpair(p);
                 Navigator.pop(ctx);
@@ -319,8 +336,34 @@ class _HomeState extends State<Home> {
                   title: const Text('Battery, CPU and memory alerts'),
                   value: hub.alerts,
                   onChanged: (v) => set(() => hub.setOption('alerts', v))),
+              if (Platform.isWindows) ...[
+                SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Keep this PC awake'),
+                    value: hub.option('stayawake'),
+                    onChanged: (v) => set(() => hub.setOption('stayawake', v))),
+                SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Start HALO with Windows'),
+                    value: hub.option('autostart'),
+                    onChanged: (v) => set(() => hub.setOption('autostart', v))),
+              ],
             ]),
           ),
+          Row(children: [
+            TextButton(
+                onPressed: () async {
+                  final r = await hub.backup();
+                  if (r != null && mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Backup saved: $r')));
+                },
+                child: const Text('Back up')),
+            TextButton(
+                onPressed: () async {
+                  final r = await hub.restore();
+                  if (r != null && mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$r. Restart HALO to apply.')));
+                },
+                child: const Text('Restore')),
+          ]),
           Text('Relay data used: ${(hub.relayBytes / 1048576).toStringAsFixed(1)} MB', style: label),
           SelectableText('Device ID: ${hub.ready ? hub.keys.id : '…'}', style: label),
         ]),

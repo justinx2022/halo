@@ -9,6 +9,9 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'win_native.dart';
+import 'win_extra.dart';
+import 'wol.dart';
+import 'backup.dart';
 import 'agent.dart';
 import 'catalogue.dart';
 import 'identity.dart';
@@ -50,6 +53,7 @@ class Peer {
   Map<String, dynamic> status = {};
   List<Map> commands = [];
   int? latency, colour;
+  String? mac;
   DateTime seen = DateTime.now();
   /// What this peer may do on this device.
   Map<String, bool> perms = {'cmd': true, 'files': true, 'clip': true, 'input': true};
@@ -58,7 +62,7 @@ class Peer {
   String get route => local != null ? 'local' : relay != null ? 'relay' : 'offline';
   Look get look => resolveLook(identity);
   bool get isWindows => identity.os.toLowerCase().contains('windows');
-  Map toJson() => {'pub': base64Encode(pub), 'idn': identity.toJson(), 'ip': ip, 'colour': colour, 'perms': perms};
+  Map toJson() => {'pub': base64Encode(pub), 'idn': identity.toJson(), 'ip': ip, 'colour': colour, 'perms': perms, 'mac': mac};
 }
 
 class PairRequest {
@@ -103,11 +107,13 @@ class Hub extends ChangeNotifier {
     myColour = prefs.getInt('mycolour');
     autoLock = prefs.getBool('autolock') ?? false;
     alerts = prefs.getBool('alerts') ?? true;
+    if (Platform.isWindows && (prefs.getBool('stayawake') ?? false)) setStayAwake(true);
     activity = List<Map>.from(jsonDecode(prefs.getString('activity') ?? '[]') as List);
     (jsonDecode(prefs.getString('trusted') ?? '{}') as Map).forEach((id, v) {
       peers[id] = Peer(id, base64Decode(v['pub']), Identity.fromJson(v['idn']), trusted: true)
         ..ip = v['ip']
         ..colour = v['colour']
+        ..mac = v['mac']
         ..perms = Map<String, bool>.from(v['perms'] ?? const {'cmd': true, 'files': true, 'clip': true, 'input': true});
     });
     await _server();
@@ -336,8 +342,24 @@ class Hub extends ChangeNotifier {
     switch (m['t']) {
       case 'status':
         p.status = Map<String, dynamic>.from(m['b'] as Map);
+        final mac = '${p.status['mac'] ?? ''}';
+        if (mac.isNotEmpty && mac != p.mac) {
+          p.mac = mac; // remembered for Wake-on-LAN
+          _save();
+        }
       case 'cmds':
         p.commands = List<Map>.from(m['b'] as List);
+      case 'cmd' when p.perms['cmd']! && m['id'] == 'screenshot' && Platform.isWindows:
+        final png = captureScreenPng();
+        if (png != null) {
+          final f = File('${Directory.systemTemp.path}${Platform.pathSeparator}screenshot-${DateTime.now().millisecondsSinceEpoch}.png');
+          await f.writeAsBytes(png);
+          await sendFile(p, f);
+          await f.delete();
+        }
+        log(p.look.name, 'took a screenshot here', 'cmd');
+      case 'vol' when p.perms['cmd']! && Platform.isWindows:
+        setVolume(((m['v'] as num) / 100).clamp(0, 1).toDouble());
       case 'cmd' when p.perms['cmd']!:
         final ok = await agent.run('${m['id']}');
         log(p.look.name, 'ran ${m['id']} here (${p.route})', 'cmd');
@@ -345,7 +367,8 @@ class Hub extends ChangeNotifier {
       case 'res':
         toast = '${p.look.name}: ${m['id']} ${m['ok'] == true ? 'done' : 'failed'}';
       case 'clip' when p.perms['clip']!:
-        await Clipboard.setData(ClipboardData(text: '${m['text'] ?? ''}'));
+        final text = '${m['text'] ?? ''}';
+        if (!(Platform.isWindows && writeClipboardText(text))) await Clipboard.setData(ClipboardData(text: text));
         toast = 'Clipboard received from ${p.look.name}';
       case 'url' when p.perms['clip']!:
         final u = Uri.tryParse('${m['url']}');
@@ -459,11 +482,23 @@ class Hub extends ChangeNotifier {
   Future<void> command(Peer p, String id) => _sendTo(p, {'t': 'cmd', 'id': id});
 
   Future<void> sendClipboard(Peer p) async {
-    final d = await Clipboard.getData('text/plain');
-    if (d?.text != null) await _sendTo(p, {'t': 'clip', 'text': d!.text});
+    final text = Platform.isWindows ? readClipboardText() : (await Clipboard.getData('text/plain'))?.text;
+    if (text != null) await _sendTo(p, {'t': 'clip', 'text': text});
   }
 
   Future<void> send(Peer p, Map<String, dynamic> m) => _sendTo(p, m);
+
+  bool option(String k) => prefs.getBool(k) ?? false;
+
+  Future<void> wake(Peer p) async {
+    final ok = p.mac != null && await wakeOnLan(p.mac!);
+    toast = ok ? 'Wake signal sent to ${p.look.name}' : 'No network address known for ${p.look.name} yet';
+    if (ok) log(p.look.name, 'wake signal sent', 'cmd');
+    notifyListeners();
+  }
+
+  Future<String?> backup() => Backup.save(prefs);
+  Future<String?> restore() => Backup.restore(prefs, () async {});
 
   void setPerm(Peer p, String k, bool v) {
     p.perms[k] = v;
@@ -474,6 +509,8 @@ class Hub extends ChangeNotifier {
   void setOption(String k, bool v) {
     if (k == 'autolock') autoLock = v;
     if (k == 'alerts') alerts = v;
+    if (k == 'stayawake' && Platform.isWindows) setStayAwake(v);
+    if (k == 'autostart' && Platform.isWindows) setAutostart(v);
     prefs.setBool(k, v);
     notifyListeners();
   }

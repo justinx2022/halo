@@ -3,14 +3,20 @@ import 'package:battery_plus/battery_plus.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/services.dart';
 import 'win_native.dart';
+import 'win_extra.dart';
+import 'wol.dart';
 
 /// Reads this device's status and runs allow-listed commands.
 class Agent {
   final _bat = Battery();
   static const _ch = MethodChannel('halo/native');
 
+  String? _mac;
   Future<Map<String, dynamic>> status() async {
     final m = <String, dynamic>{};
+    try {
+      m['mac'] = _mac ??= await myMac();
+    } catch (_) {}
     try {
       m['battery'] = await _bat.batteryLevel;
       m['charging'] = await _bat.batteryState == BatteryState.charging;
@@ -21,6 +27,11 @@ class Agent {
     if (Platform.isWindows) {
       m['cpu'] = cpuLoad();
       m['ram'] = memLoad();
+      final a = audioState();
+      if (a.ok) {
+        m['vol'] = (a.vol * 100).round();
+        m['muted'] = a.mute;
+      }
     }
     return m;
   }
@@ -35,6 +46,9 @@ class Agent {
           {'id': 'prev', 'label': '⏮'},
           {'id': 'playpause', 'label': '⏯'},
           {'id': 'next', 'label': '⏭'},
+          {'id': 'screenshot', 'label': 'Screenshot'},
+          {'id': 'shutdown', 'label': 'Shut down'},
+          {'id': 'reboot', 'label': 'Restart'},
         ]
       : Platform.isAndroid
           ? const [
@@ -54,6 +68,10 @@ class Agent {
           return lockPc();
         case 'sleep':
           Future.delayed(const Duration(seconds: 1), sleepPc); // let the reply go out first
+        case 'shutdown':
+          Future.delayed(const Duration(seconds: 1), shutdownPc);
+        case 'reboot':
+          Future.delayed(const Duration(seconds: 1), rebootPc);
         case 'volup':
           key(0xAF);
         case 'voldown':
