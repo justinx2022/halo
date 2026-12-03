@@ -9,6 +9,7 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'avatar.dart';
 import 'extra.dart';
+import '../core/island.dart';
 import 'link.dart';
 
 class Home extends StatefulWidget {
@@ -272,6 +273,18 @@ class _HomeState extends State<Home> {
             const SizedBox(height: 6),
             _btn('Open received files', C.green, hub.openInbox),
           ],
+          Builder(builder: (_) {
+            final h = hub.history.map[p?.id ?? 'me'] ?? const [];
+            List<num> pick(String k) => [for (final s in h) if (s[k] != null) s[k] as num];
+            return Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Wrap(spacing: 16, runSpacing: 8, children: [
+                Spark('BATTERY', pick('bat'), C.green),
+                if (pick('cpu').isNotEmpty) Spark('CPU', pick('cpu'), C.amber),
+                if (pick('ram').isNotEmpty) Spark('MEMORY', pick('ram'), C.violet),
+              ]),
+            );
+          }),
           if (look.colours.isNotEmpty) ...[
             const SizedBox(height: 14),
             const Text('WHICH ONE IS YOURS?', style: label),
@@ -356,6 +369,19 @@ class _HomeState extends State<Home> {
                   title: const Text('Battery, CPU and memory alerts'),
                   value: hub.alerts,
                   onChanged: (v) => set(() => hub.setOption('alerts', v))),
+              if (Platform.isWindows)
+                SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Sync clipboard automatically'),
+                    value: hub.option('autosync'),
+                    onChanged: (v) => set(() => hub.setOption('autosync', v))),
+              if (Platform.isAndroid)
+                ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Island pill around the camera'),
+                    subtitle: const Text('Allow "display over other apps"', style: TextStyle(color: C.dim)),
+                    trailing: const Icon(Icons.open_in_new, size: 18),
+                    onTap: Island.askOverlay),
               if (Platform.isWindows) ...[
                 SwitchListTile(
                     contentPadding: EdgeInsets.zero,

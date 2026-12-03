@@ -3,7 +3,7 @@ name: exe
 on:
   push:
     branches: [main]
-    paths: ['lib/**', 'windows/**', 'installer/**', 'pubspec.*', '.github/workflows/build-exe.yml']
+    paths: ['lib/**', 'assets/**', 'windows/**', 'installer/**', 'pubspec.*', '.github/workflows/build-exe.yml']
   workflow_dispatch:
 
 permissions:

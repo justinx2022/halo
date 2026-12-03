@@ -12,6 +12,9 @@ import 'win_native.dart';
 import 'win_extra.dart';
 import 'wol.dart';
 import 'backup.dart';
+import 'history.dart';
+import 'island.dart';
+import '../theme.dart';
 import 'agent.dart';
 import 'catalogue.dart';
 import 'identity.dart';
@@ -98,6 +101,8 @@ class Hub extends ChangeNotifier {
   final _alerted = <String>{};
   final _incoming = <String, IOSink>{};
   final transfers = <String, double>{}; // name -> progress 0..1
+  final history = HistoryStore();
+  int _clipSeq = 0;
 
   Future<void> start() async {
     prefs = await SharedPreferences.getInstance();
@@ -118,6 +123,10 @@ class Hub extends ChangeNotifier {
     });
     await _server();
     await _discovery();
+    if (Platform.isWindows) {
+      _clipSeq = clipboardSeq();
+      Timer.periodic(const Duration(seconds: 1), (_) => _watchClipboard());
+    }
     _connectRelay();
     Timer.periodic(const Duration(seconds: 10), (_) => _tick());
     ready = true;
@@ -365,11 +374,12 @@ class Hub extends ChangeNotifier {
         log(p.look.name, 'ran ${m['id']} here (${p.route})', 'cmd');
         await _sendTo(p, {'t': 'res', 'id': m['id'], 'ok': ok});
       case 'res':
-        toast = '${p.look.name}: ${m['id']} ${m['ok'] == true ? 'done' : 'failed'}';
+        _say('${p.look.name}: ${m['id']} ${m['ok'] == true ? 'done' : 'failed'}');
       case 'clip' when p.perms['clip']!:
         final text = '${m['text'] ?? ''}';
         if (!(Platform.isWindows && writeClipboardText(text))) await Clipboard.setData(ClipboardData(text: text));
-        toast = 'Clipboard received from ${p.look.name}';
+        if (Platform.isWindows) _clipSeq = clipboardSeq();
+        _say('Clipboard received from ${p.look.name}');
       case 'url' when p.perms['clip']!:
         final u = Uri.tryParse('${m['url']}');
         if (u != null && (u.scheme == 'http' || u.scheme == 'https')) await launchUrl(u, mode: LaunchMode.externalApplication);
@@ -428,7 +438,7 @@ class Hub extends ChangeNotifier {
     conds.forEach((k, on) {
       final key = '$name:$k';
       if (on && _alerted.add(key)) {
-        toast = '$name: ${text[k]}${k == 'low' ? ' ($b%)' : ''}';
+        _say('$name: ${text[k]}${k == 'low' ? ' ($b%)' : ''}');
         log(name, text[k]!, 'alert');
       } else if (!on) {
         _alerted.remove(key);
@@ -438,6 +448,11 @@ class Hub extends ChangeNotifier {
 
   Future<void> _tick() async {
     myStatus = await agent.status();
+    history.add('me', myStatus);
+    for (final p in peers.values.where((p) => p.best != null)) {
+      history.add(p.id, p.status);
+    }
+    if (transfers.isEmpty) _islandStatus();
     _checkAlerts(resolveLook(me).name, myStatus);
     for (final p in peers.values.where((p) => p.trusted && p.best != null)) {
       _checkAlerts(p.look.name, p.status);
@@ -492,7 +507,7 @@ class Hub extends ChangeNotifier {
 
   Future<void> wake(Peer p) async {
     final ok = p.mac != null && await wakeOnLan(p.mac!);
-    toast = ok ? 'Wake signal sent to ${p.look.name}' : 'No network address known for ${p.look.name} yet';
+    _say(ok ? 'Wake signal sent to ${p.look.name}' : 'No network address known for ${p.look.name} yet');
     if (ok) log(p.look.name, 'wake signal sent', 'cmd');
     notifyListeners();
   }
@@ -573,6 +588,7 @@ class Hub extends ChangeNotifier {
     await for (final part in _chunks(f, chunk)) {
       await _sendTo(p, {'t': 'file', 'id': id, 'name': name, 'size': size, 'i': i, 'n': n, 'data': base64Encode(part)});
       transfers['↑ $name'] = ++i / n;
+      Island.live('Sending $name', 'to ${p.look.name}', progress: (i * 100 ~/ n), chip: '${i * 100 ~/ n}%');
       notifyListeners();
     }
     transfers.remove('↑ $name');
@@ -600,13 +616,49 @@ class Hub extends ChangeNotifier {
     if (sink == null) return;
     sink.add(base64Decode(m['data'] as String));
     transfers['↓ $name'] = (i + 1) / n;
+    Island.live('Receiving $name', 'from ${p.look.name}', progress: ((i + 1) * 100 ~/ n), chip: '${(i + 1) * 100 ~/ n}%');
     if (i == n - 1) {
       await sink.close();
       _incoming.remove(id);
       transfers.remove('↓ $name');
-      toast = 'Received $name from ${p.look.name} (saved in Downloads/HALO)';
+      _say('Received $name from ${p.look.name} (saved in Downloads/HALO)');
       log(p.look.name, 'received $name', 'file');
     }
+  }
+
+  /// One place for user-facing events: in-app toast + island pill on Android.
+  void _say(String s, {Color colour = C.cyan}) {
+    toast = s;
+    final i = s.indexOf(': ');
+    Island.pill(i > 0 ? s.substring(0, i) : 'HALO', i > 0 ? s.substring(i + 2) : s, colour);
+  }
+
+  void _islandStatus() {
+    final on = peers.values.where((p) => p.trusted && p.best != null).toList();
+    Island.live(on.isEmpty ? 'HALO' : on.map((p) => p.look.name).join(' · '),
+        on.isEmpty ? 'Waiting for your devices' : '${on.length} connected · ${on.first.route}', chip: on.isEmpty ? null : '${on.length} on');
+  }
+
+  /// Windows: when "Sync clipboard automatically" is on, send every copy to connected devices.
+  void _watchClipboard() {
+    final s = clipboardSeq();
+    if (s == _clipSeq) return;
+    _clipSeq = s;
+    if (!option('autosync')) return;
+    final text = readClipboardText();
+    if (text == null || text.isEmpty || text.length > 100000) return;
+    for (final p in peers.values.where((p) => p.trusted && p.best != null)) {
+      _sendTo(p, {'t': 'clip', 'text': text});
+    }
+  }
+
+  /// Writes the activity log as CSV into Downloads/HALO and returns the path.
+  Future<String> exportActivity() async {
+    String q(Object? v) => '"${'$v'.replaceAll('"', '""')}"';
+    final rows = ['time,device,event,kind', for (final a in activity) [DateTime.fromMillisecondsSinceEpoch(a['ts'] as int).toIso8601String(), a['dev'], a['text'], a['kind']].map(q).join(',')];
+    final f = File('${(await _inbox()).path}${Platform.pathSeparator}halo-activity-${DateTime.now().millisecondsSinceEpoch}.csv');
+    await f.writeAsString(rows.join('\n'));
+    return f.path;
   }
 
   Future<void> openInbox() async => launchUrl(Uri.file((await _inbox()).path));

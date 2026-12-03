@@ -3,7 +3,7 @@ name: apk
 on:
   push:
     branches: [main]
-    paths: ['lib/**', 'android/**', 'pubspec.*', '.github/workflows/build-apk.yml']
+    paths: ['lib/**', 'assets/**', 'android/**', 'pubspec.*', '.github/workflows/build-apk.yml']
   workflow_dispatch:
 
 permissions:

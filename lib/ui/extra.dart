@@ -130,7 +130,15 @@ class ActivityPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(backgroundColor: C.bg, title: const Text('Activity')),
+        appBar: AppBar(backgroundColor: C.bg, title: const Text('Activity'), actions: [
+          IconButton(
+              tooltip: 'Export CSV',
+              icon: const Icon(Icons.download),
+              onPressed: () async {
+                final path = await hub.exportActivity();
+                if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Saved $path')));
+              }),
+        ]),
         body: ListView(children: [
           for (final a in hub.activity)
             ListTile(
@@ -141,4 +149,41 @@ class ActivityPage extends StatelessWidget {
             ),
         ]),
       );
+}
+
+/// Tiny line chart for battery / CPU history.
+class Spark extends StatelessWidget {
+  final List<num> values;
+  final Color colour;
+  final String title;
+  const Spark(this.title, this.values, this.colour, {super.key});
+
+  @override
+  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('$title  ${values.isEmpty ? '–' : '${values.last}%'}', style: label),
+        const SizedBox(height: 4),
+        SizedBox(height: 36, width: 150, child: CustomPaint(painter: _SparkPainter(values, colour))),
+      ]);
+}
+
+class _SparkPainter extends CustomPainter {
+  final List<num> v;
+  final Color c;
+  _SparkPainter(this.v, this.c);
+  @override
+  void paint(Canvas canvas, Size s) {
+    if (v.length < 2) return;
+    final path = Path();
+    for (var i = 0; i < v.length; i++) {
+      final x = s.width * i / (v.length - 1), y = s.height * (1 - v[i].clamp(0, 100) / 100);
+      i == 0 ? path.moveTo(x, y) : path.lineTo(x, y);
+    }
+    canvas.drawPath(path, Paint()
+      ..color = c
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.6);
+  }
+
+  @override
+  bool shouldRepaint(_SparkPainter o) => true;
 }
