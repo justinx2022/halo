@@ -191,7 +191,27 @@ class _HomeState extends State<Home> {
           const SizedBox(height: 14),
           if (p != null)
             Wrap(spacing: 8, runSpacing: 8, children: [
-              for (final c in p.commands) _btn('${c['label'] ?? c['id']}', C.amber, () => hub.command(p, '${c['id']}')),
+              for (final c in p.commands)
+                _btn('${c['label'] ?? c['id']}', const {'shutdown', 'reboot'}.contains(c['id']) ? C.red : C.amber, () async {
+                  // Destructive commands need a second tap.
+                  if (const {'shutdown', 'reboot'}.contains(c['id'])) {
+                    final what = c['id'] == 'shutdown' ? 'Shut down' : 'Restart';
+                    final ok = await showDialog<bool>(
+                      context: context,
+                      builder: (d) => AlertDialog(
+                        backgroundColor: C.panel,
+                        title: Text('$what ${p.look.name}?'),
+                        content: const Text('Unsaved work on that device will be lost.', style: TextStyle(color: C.dim)),
+                        actions: [
+                          TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('Cancel')),
+                          FilledButton(style: FilledButton.styleFrom(backgroundColor: C.red), onPressed: () => Navigator.pop(d, true), child: Text(what)),
+                        ],
+                      ),
+                    );
+                    if (ok != true) return;
+                  }
+                  hub.command(p, '${c['id']}');
+                }),
               _btn('Send clipboard', C.violet, () => hub.sendClipboard(p)),
               _btn('Send link', C.violet, () async {
                 final u = await promptText(context, 'Open link on ${p.look.name}', 'https://…');
